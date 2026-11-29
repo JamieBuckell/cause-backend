@@ -13,7 +13,7 @@ const protectedEndpoints = {
   emails: ['create', 'delete', 'list', 'update'],
   families: ['allocate', 'create', 'delete', 'emailAssignment', 'list', 'split', 'update'],
   feedback: ['getHamper', 'getVolunteer'],
-  hampers: ['undelivered', 'undeliveredDonors'],
+  hampers: ['notes', 'undelivered', 'undeliveredDonors'],
   nominators: ['approve', 'delete', 'resetPassword', 'sendWelcome', 'update'],
   organisations: ['checkReference', 'create', 'delete', 'update'],
   reports: ['allDropOffs', 'dropOffs'],

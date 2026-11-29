@@ -68,6 +68,7 @@ exports.handler = async (event, context, cb) => {
         success: true,
         ...campaign,
         hamperId,
+        notes: await require("../common/HamperNotes").list(mainTableName, campaign.campaignId, hamperId),
         bagsReceived: hamper?.bagsReceived ? hamper.bagsReceived : 0,
         donor: hamper?.allocatedTo ? allDonorPledges[hamper.allocatedTo] : {},
         familyUnitTotal: hamper?.totalUnit ?? 0,

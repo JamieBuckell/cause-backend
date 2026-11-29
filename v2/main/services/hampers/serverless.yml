@@ -66,6 +66,17 @@ package:
     - "endpoints/**"
     - "node_modules/**"
 functions:
+  notes:
+    handler: endpoints/notes.handler
+    events:
+      - http:
+          method: post
+          path: notes
+          cors: true
+          authorizer:
+            name: PrivateAuthorizerV2
+            type: COGNITO_USER_POOLS
+            arn: ${self:custom.environment.USER_POOL_ARN}
   currentCampaign:
     handler: endpoints/currentCampaign.handler
     events:
