@@ -1,3 +1,4 @@
+const FamilyEditLock = require("../common/FamilyEditLock");
 const Responses = require("../common/API_Responses");
 const Dynamo = require("../common/Dynamo");
 const { deleteFamily } = require("../common/DeleteFamily");
@@ -56,6 +57,9 @@ exports.handler = async (event, context, cb) => {
             (!Functions.hasPermission(event, "TeamLead") && actor.GSI2PK !== familyToDelete.GSI3SK)) {
           return Responses._401({ messages: { unauthorized: "You cannot delete this family" } });
         }
+      }
+      if (!Functions.hasPermission(event, "Admin") && FamilyEditLock.isAllocated(familyToDelete)) {
+        return Responses._401({ messages: { unauthorized: FamilyEditLock.message } });
       }
       await deleteFamily(familyToDelete, userEmail);
 

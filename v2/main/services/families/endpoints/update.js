@@ -1,3 +1,4 @@
+const FamilyEditLock = require("../common/FamilyEditLock");
 const Responses = require("../common/API_Responses");
 const Dynamo = require("../common/Dynamo");
 const Hashing = require("../common/Hashing");
@@ -161,6 +162,12 @@ exports.handler = async (event, context, cb) => {
       console.log("we're good, don't panic");
     }
 
+    // Validate the entire request before making any writes.
+    if (!Functions.hasPermission(event, "Admin") && parsed.nominations.some(n =>
+      FamilyEditLock.isAllocated(existingFamiliesData.find(f => f.GSI2PK === n.familyId)))) {
+      return Responses._401({ messages: { unauthorized: FamilyEditLock.message } });
+    }
+
     if (parsed.nominations.length) {
       console.log("Loop the nomindations", parsed.nominations.length);
       for (const [i, n] of parsed.nominations.entries()) {
@@ -177,6 +184,7 @@ exports.handler = async (event, context, cb) => {
         if (!Functions.hasPermission(event, "Admin") && !Functions.hasPermission(event, "TeamLead") && familyData.GSI3SK !== nominatorId) {
           return Responses._401({ messages: { unauthorized: "You cannot update this family" } });
         }
+        const before = { ...familyData };
         var totalUnit = 0;
 
         const familyMembersData = [];
@@ -210,7 +218,7 @@ exports.handler = async (event, context, cb) => {
         familyData.totalUnit = totalUnit;
 
         console.log("Update the family!");
-        const newRequest = await Dynamo.write(familyData, mainTableName).catch(
+        const newRequest = await FamilyEditLock.updateMembers(before, familyData, mainTableName).catch(
           (err) => {
             console.log("error in dynamo write", err);
             throw err;
@@ -249,7 +257,9 @@ exports.handler = async (event, context, cb) => {
   } catch (e) {
     console.log(`An unexpected error occurred ${e}`);
     return Responses._400({
-      messages: { unexpected: "An unexpected error occurred" },
+      messages: { unexpected: e.code === "ConditionalCheckFailedException"
+        ? "This hamper changed while saving or has been allocated to a donor. Refresh and try again."
+        : "An unexpected error occurred" },
     });
   }
 };
