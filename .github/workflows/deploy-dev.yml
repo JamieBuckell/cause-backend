@@ -2,20 +2,79 @@ name: Deploy dev backend
 
 on:
   workflow_dispatch:
+    inputs:
+      full_deploy:
+        description: Deploy all services and email infrastructure
+        type: boolean
+        default: true
   push:
     branches:
       - dev
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
   group: deploy-backend-dev
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  plan:
+    if: github.ref == 'refs/heads/dev'
+    name: Select affected services
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.plan.outputs.services }}
+      has-services: ${{ steps.plan.outputs.has-services }}
+      email-events: ${{ steps.plan.outputs.email-events }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+      - name: Find last successful deployment
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_BRANCH: ${{ github.ref_name }}
+          DEPLOY_WORKFLOW: deploy-dev.yml
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/${DEPLOY_WORKFLOW}/runs" \
+            -f branch="${DEPLOY_BRANCH}" -f status=success -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // ""')
+          echo "sha=${base}" >> "${GITHUB_OUTPUT}"
+      - name: Build deployment plan
+        id: plan
+        env:
+          DEPLOY_BASE: ${{ steps.baseline.outputs.sha }}
+          FULL_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.full_deploy }}
+        run: node scripts/deployment-plan.js
+
+  validate:
+    needs: plan
+    name: Test backend once
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: v2/main/services/campaign/package-lock.json
+      - name: Install test dependencies
+        run: npm ci --prefix v2/main/services/campaign --no-audit --no-fund
+      - name: Test backend, email retry safety and email verification
+        run: npm test
+
   email-events:
+    needs: [plan, validate]
+    if: needs.plan.outputs.email-events == 'true'
     name: Prepare email event collection
     runs-on: ubuntu-latest
     steps:
@@ -31,24 +90,19 @@ jobs:
           --parameter-overrides Stage=dev
           --no-fail-on-empty-changeset
   deploy:
-    needs: email-events
+    needs: [plan, validate, email-events]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.validate.result == 'success' &&
+      needs.plan.outputs.has-services == 'true' &&
+      (needs.email-events.result == 'success' || needs.email-events.result == 'skipped')
     name: Deploy ${{ matrix.service }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 3
       matrix:
-        service:
-          - campaign
-          - comms
-          - donors
-          - families
-          - nominators
-          - organisations
-          - subscription
-          - users
-          - hampers
+        service: ${{ fromJSON(needs.plan.outputs.services) }}
 
     steps:
       - name: Check out repository
@@ -75,14 +129,6 @@ jobs:
       - name: Install service dependencies
         # Replace incomplete node_modules directories still tracked in Git.
         run: npm ci --prefix "v2/main/services/${{ matrix.service }}" --no-audit --no-fund
-
-      - name: Test backend and email retry safety
-        if: matrix.service == 'comms' || matrix.service == 'donors'
-        run: node v2/main/services/tests/run.js
-
-      - name: Test email verification
-        if: matrix.service == 'subscription'
-        run: node --test v2/main/services/subscription/test/verification.test.js
 
       - name: Deploy dev service
         shell: bash

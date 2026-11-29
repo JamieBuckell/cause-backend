@@ -20,3 +20,31 @@ Node.js 18 and newer Lambda runtimes do not supply the `aws-sdk` v2 module.
 For future deployments, check the resulting ZIP contains
 `node_modules/aws-sdk/lib/aws.js` and cold-load its handler before deployment.
 The unit harness mocks AWS dependencies and cannot detect a missing packaged SDK.
+
+## GitHub Actions deployments
+
+The dev and production workflows validate once with `npm test`, then deploy only
+services changed since the last successful run of that workflow on the same
+branch. This includes changes from failed or cancelled runs. If no usable
+baseline exists, they perform a full deployment. Up to three service stacks
+update concurrently; separate runs for the same environment do not overlap.
+These workflows target the existing provisioned dev and live environments.
+
+Changes to shared code, resources, environment configuration or root tooling
+redeploy all nine services in the existing workflow scope. Documentation and
+test-only changes run validation without deploying. Reports, emails, feedback
+and dataMigration remain outside the automated deployment scope.
+
+Email event infrastructure deploys when `infrastructure/email-events.yml`
+changes, on a full deployment, or when deployment workflow/selection logic
+changes. Service deployments wait for this update when it is needed. Each run
+shows its selected services and baseline in the deployment plan job summary.
+
+For a full deployment, use **Run workflow** on `dev` or `main` with
+**Deploy all services and email infrastructure** checked (the default). Uncheck
+it to calculate affected services instead. The first push of these workflow
+changes intentionally performs a full deployment.
+
+For local feedback before pushing, run `npm test` from the backend directory.
+The same command runs backend, email verification and deployment selection tests
+in CI. CI remains the required validation gate; no local Git hooks are installed.
