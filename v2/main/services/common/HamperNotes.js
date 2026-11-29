@@ -6,7 +6,10 @@ exports.load = async (table, campaignId, hamperId) => {
     ExpressionAttributeNames: { "#pk": "PK", "#sk": "SK" },
     ExpressionAttributeValues: { ":pk": campaignId, ":sk": `HAMPER_NOTE#${hamperId}#` },
   }, table);
-  rows.sort((a, b) => (b.SK || "").localeCompare(a.SK || ""));
+  return exports.fromRows(rows);
+};
+exports.fromRows = rows => {
+  rows = [...rows].sort((a, b) => (b.SK || "").localeCompare(a.SK || ""));
   // Keep removed records as tombstones so an older note never becomes current.
   const latest = rows[0];
   return {
