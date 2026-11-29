@@ -120,3 +120,41 @@ for (const action of ['edit', 'remove']) {
     assert.equal(denied.calls.length, 0);
   });
 }
+
+test('notes list joins campaign hampers with notes and people in a single query', async () => {
+  const currentRemoved = { ...newNote, deletedAt: '2026-01-03' };
+  const rows = [
+    { ...family, type: 'family', allocatedTo: 'DONOR', GSI3SK: 'NOMINATOR', status: 'allocated-confirmed' },
+    { PK: 'TEST', SK: 'EMAIL#D#person', type: 'donor', GSI2PK: 'DONOR', donorDetails: { firstName: 'Donor' } },
+    { PK: 'TEST', SK: 'EMAIL#person', type: 'nominator', GSI2PK: 'NOMINATOR', nominatorDetails: { firstName: 'Nominator' } },
+    oldNote, currentRemoved,
+    { ...family, type: 'family', SK: 'REF#no-notes', GSI2SK: 'SK#HC04HL-013' },
+    { ...family, type: 'family', SK: 'REF#deleted', GSI2SK: 'SK#HC04HL-014', status: 'deleted' },
+    { ...oldNote, SK: 'HAMPER_NOTE#HC04HL-014#2026-01-01#id' },
+    { ...family, type: 'family', SK: 'REF#removed-notes', GSI2SK: 'SK#HC04HL-015' },
+    { ...oldNote, SK: 'HAMPER_NOTE#HC04HL-015#2026-01-01#id', deletedAt: '2026-01-02' },
+  ];
+  const f = fixture({ handlers: { 'Dynamo.query': () => rows } });
+  const result = await f.invoke(event({ campaignId: 'TEST', action: 'list-all' }));
+  assert.equal(result.statusCode, 200, result.body);
+  const hampers = JSON.parse(result.body).hampers;
+  assert.equal(hampers.length, 1);
+  assert.equal(hampers[0].hamperId, 'HC04HL-012');
+  assert.equal(hampers[0].notes[0].text, 'Old note');
+  assert.equal(hampers[0].currentNoteId, null);
+  assert.equal(hampers[0].donor.firstName, 'Donor');
+  assert.equal(hampers[0].nominator.firstName, 'Nominator');
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].args[0].ExpressionAttributeValues[':pk'], 'TEST');
+  assert.equal(f.calls[0].args[0].ConsistentRead, true);
+});
+test('notes list handles empty campaigns, missing campaign and database failure', async () => {
+  const f = fixture({ handlers: {} });
+  const result = await f.invoke(event({ campaignId: 'EMPTY', action: 'list-all' }));
+  assert.deepEqual(JSON.parse(result.body).hampers, []);
+  const missing = fixture();
+  assert.equal((await missing.invoke(event({ action: 'list-all' }))).statusCode, 400);
+  assert.equal(missing.calls.length, 0);
+  const failing = fixture({ fail: 'Dynamo.query' });
+  assert.equal((await failing.invoke(event({ campaignId: 'TEST', action: 'list-all' }))).statusCode, 400);
+});

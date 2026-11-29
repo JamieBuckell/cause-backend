@@ -12,6 +12,34 @@ exports.handler = async event => {
   try {
     const parsed = JSON.parse(event.body || "{}");
     const campaignId = Functions.requireCampaign(parsed.campaignId);
+    if (parsed.action === "list-all") {
+      const rows = await Dynamo.query({
+        ConsistentRead: true,
+        KeyConditionExpression: "#pk = :pk",
+        ExpressionAttributeNames: { "#pk": "PK" },
+        ExpressionAttributeValues: { ":pk": campaignId },
+      }, process.env.MAIN_DYNAMO_TABLE);
+      const grouped = new Map();
+      const people = new Map(rows.filter(row => ["donor", "nominator", "team-lead"].includes(row.type) && row.status !== "deleted").map(row => [row.GSI2PK, row]));
+      for (const row of rows) {
+        if (row.type !== "hamper-note" || !row.SK.startsWith("HAMPER_NOTE#")) continue;
+        const id = row.SK.split("#")[1];
+        if (!grouped.has(id)) grouped.set(id, []);
+        grouped.get(id).push(row);
+      }
+      const hampers = rows.filter(row => row.type === "family" && row.status !== "deleted").flatMap(family => {
+        const hamperId = family.GSI2SK?.replace(/^SK#/, "");
+        if (!grouped.has(hamperId)) return [];
+        const state = Notes.fromRows(grouped.get(hamperId));
+        if (!state.notes.length) return [];
+        return [{ hamperId, status: family.status, receiveStatus: family.receiveStatus,
+          bagsReceived: family.bagsReceived ?? 0, totalUnit: family.totalUnit ?? 0,
+          nominator: people.get(family.GSI3SK)?.nominatorDetails ?? null,
+          donor: people.get(family.allocatedTo)?.donorDetails ?? null,
+          ...state }];
+      }).sort((a, b) => a.hamperId.localeCompare(b.hamperId));
+      return Responses._200({ success: true, hampers });
+    }
     const hamperId = Scanner.normalizeHamperId(parsed.hamperId);
     const table = process.env.MAIN_DYNAMO_TABLE;
     const action = parsed.action || (parsed.note !== undefined ? "add" : "list");
